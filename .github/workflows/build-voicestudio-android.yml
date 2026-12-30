@@ -1,3 +1,4 @@
+
 name: Build Voice Studio Android APK
 
 on:
@@ -26,25 +27,48 @@ jobs:
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Download Voice Studio source archive
+      - name: Download and extract Voice Studio source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+
           gh release download voice-studio-0.6.3 \
             --repo "$GITHUB_REPOSITORY" \
             --pattern 'VoiceStudio-0.6.3-Phonon-corrigido-completo.zip' \
             --dir "$RUNNER_TEMP"
+
           mkdir -p "$RUNNER_TEMP/voicestudio-source"
+
           unzip -q "$RUNNER_TEMP/VoiceStudio-0.6.3-Phonon-corrigido-completo.zip" \
             -d "$RUNNER_TEMP/voicestudio-source"
-          cp -a "$RUNNER_TEMP/voicestudio-source/VoiceStudio-0.6.3/." "$GITHUB_WORKSPACE/"
+
+          GRADLEW="$(find "$RUNNER_TEMP/voicestudio-source" -type f -path '*/mobile/android/gradlew' -print -quit)"
+
+          if [ -z "$GRADLEW" ]; then
+            echo "::error::Não encontrei mobile/android/gradlew dentro do ZIP."
+            find "$RUNNER_TEMP/voicestudio-source" -maxdepth 4 -type f | head -80
+            exit 1
+          fi
+
+          ANDROID_PROJECT="$(dirname "$GRADLEW")"
+          PROJECT_ROOT="$(cd "$ANDROID_PROJECT/../.." && pwd)"
+
+          echo "Projeto encontrado em: $PROJECT_ROOT"
+          cp -a "$PROJECT_ROOT/." "$GITHUB_WORKSPACE/"
 
       - name: Install pinned Android NDK and CMake
-        run: bash mobile/android/install-sdk-packages.sh
+        run: |
+          if [ ! -f mobile/android/install-sdk-packages.sh ]; then
+            echo "::error::Não encontrei mobile/android/install-sdk-packages.sh no projeto."
+            exit 1
+          fi
+          bash mobile/android/install-sdk-packages.sh
 
       - name: Build debug APK
         working-directory: mobile/android
         run: |
+          set -euo pipefail
           chmod +x gradlew
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           ./gradlew --no-daemon :app:assembleDebug
