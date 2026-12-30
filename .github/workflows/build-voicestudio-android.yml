@@ -1,0 +1,58 @@
+name: Build Voice Studio Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Download Voice Studio source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download voice-studio-0.6.3 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'VoiceStudio-0.6.3-Phonon-corrigido-completo.zip' \
+            --dir "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/voicestudio-source"
+          unzip -q "$RUNNER_TEMP/VoiceStudio-0.6.3-Phonon-corrigido-completo.zip" \
+            -d "$RUNNER_TEMP/voicestudio-source"
+          cp -a "$RUNNER_TEMP/voicestudio-source/VoiceStudio-0.6.3/." "$GITHUB_WORKSPACE/"
+
+      - name: Install pinned Android NDK and CMake
+        run: bash mobile/android/install-sdk-packages.sh
+
+      - name: Build debug APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoiceStudio-0.6.3-Phonon-debug-apk
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
