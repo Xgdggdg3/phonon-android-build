@@ -1,56 +1,122 @@
 
-name: Build Phonon Android libraries
+name: Build Voice Studio Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Compile Voice Studio 0.6.3
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
 
     steps:
-      - name: Check out Phonon source
-        uses: actions/checkout@v4
-        with:
-          repository: gradium-ai/xn-ptts
-          path: xn-ptts
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
 
-      - name: Install Android NDK
-        run: sdkmanager "ndk;28.2.13676358"
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
-      - name: Build Phonon for Android
-        working-directory: xn-ptts
+      - name: Install Android platform and build tools
         run: |
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> $GITHUB_ENV
-          chmod +x android/build.sh
-          ./android/build.sh
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
-      - name: Upload Android libraries
-        uses: actions/upload-artifact@v4
+      - name: Download Voice Studio complete source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          gh release download voice-studio-0.6.3 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'VoiceStudio-0.6.3-Phonon-corrigido-completo.zip' \
+            --dir "$RUNNER_TEMP"
+
+          mkdir -p "$RUNNER_TEMP/voicestudio-source"
+
+          unzip -q \
+            "$RUNNER_TEMP/VoiceStudio-0.6.3-Phonon-corrigido-completo.zip" \
+            -d "$RUNNER_TEMP/voicestudio-source"
+
+          PROJECT_ROOT="$RUNNER_TEMP/voicestudio-source/VoiceStudio-0.6.3"
+
+          if [ ! -f "$PROJECT_ROOT/mobile/android/gradlew" ]; then
+            echo "::error::Voice Studio Android project not found."
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_ROOT/mobile/android/settings.gradle.kts" ]; then
+            echo "::error::Android settings file not found."
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_ROOT/mobile/android/app/build.gradle.kts" ]; then
+            echo "::error::Main Android app module not found."
+            exit 1
+          fi
+
+          echo "Correct Voice Studio project found."
+
+          cp -a "$PROJECT_ROOT/." "$GITHUB_WORKSPACE/"
+
+      - name: Verify project structure
+        run: |
+          set -euo pipefail
+
+          test -f mobile/android/gradlew
+          test -f mobile/android/app/build.gradle.kts
+          test -f package.json
+
+          echo "Voice Studio project verified."
+          echo "Android module: :app"
+
+      - name: Install pinned Android NDK and CMake
+        run: |
+          bash mobile/android/install-sdk-packages.sh
+
+      - name: Build Voice Studio debug APK
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+
+          chmod +x gradlew
+
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+
+          ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Verify generated APK
+        run: |
+          set -euo pipefail
+
+          APK_DIR="mobile/android/app/build/outputs/apk/debug"
+
+          echo "Generated files:"
+          find "$APK_DIR" -maxdepth 2 -type f -print
+
+          APK_COUNT=$(find "$APK_DIR" -maxdepth 2 -type f -name '*.apk' | wc -l)
+
+          if [ "$APK_COUNT" -eq 0 ]; then
+            echo "::error::No APK was generated."
+            exit 1
+          fi
+
+          echo "APK successfully generated."
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v6
         with:
-          name: phonon-android-jniLibs
-          path: xn-ptts/android/jniLibs/
+          name: VoiceStudio-0.6.3-Phonon-APK
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
